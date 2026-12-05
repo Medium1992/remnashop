@@ -115,3 +115,22 @@ class SRuleDisabled(SBase):
     disabled_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
+
+
+class SGrace(SBase):
+    """A grace period given to a panel user whose paid subscription ran out.
+
+    It belongs to one lapse: ``expire_at`` is the subscription's real expiry
+    it follows, so a renewal (a new expiry) leaves the row behind as stale.
+    ``ended_at`` is set when the plan's squads went back at its end; the row
+    stays until then, so the same lapse is never given a second grace.
+    """
+
+    __tablename__ = "s_grace"
+
+    user_remna_id: Mapped[UUID] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(Integer, index=True)
+    expire_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    until: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    ended_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)

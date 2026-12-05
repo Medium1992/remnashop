@@ -41,6 +41,8 @@ TOGGLES = {
     "inactive_enabled": "inactive.enabled",
     "inactive_include_disabled": "inactive.include_disabled",
     "inactive_disable_instead": "inactive.disable_instead",
+    "grace_enabled": "grace.enabled",
+    "grace_traffic_limited": "grace.traffic_limited",
     "invites_enabled": "invites.enabled",
     "plans_calendar": "plans.calendar_months",
     "connect_page": "connect.enabled",
@@ -59,6 +61,8 @@ NUMBERS = {
     "stale_interval": ("stale.interval_days", SDashboard.STALE),
     "inactive_days": ("inactive.delete_after_days", SDashboard.INACTIVE),
     "inactive_warn": ("inactive.warn_days", SDashboard.INACTIVE),
+    "grace_days": ("grace.days", SDashboard.GRACE),
+    "grace_traffic": ("grace.traffic_mb", SDashboard.GRACE),
     "invites_ttl": ("invites.ttl_hours", SDashboard.INVITES),
     "invites_max": ("invites.max_active", SDashboard.INVITES),
 }

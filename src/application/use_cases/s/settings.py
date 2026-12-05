@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from typing import Any, Final, Optional
+from uuid import UUID
 
 from loguru import logger
 
@@ -24,6 +25,8 @@ NUMBER_FIELDS: Final[dict[str, tuple[int, int]]] = {
     "stale.interval_days": (1, 90),
     "inactive.delete_after_days": (1, 3650),
     "inactive.warn_days": (0, 60),
+    "grace.days": (1, 90),
+    "grace.traffic_mb": (1, 1024 * 1024),
     "chat_access.grace_hours": (0, 24 * 30),
     "invites.ttl_hours": (1, 24 * 7),
     "invites.max_active": (1, 20),
@@ -39,6 +42,8 @@ TOGGLE_FIELDS: Final[frozenset[str]] = frozenset(
         "inactive.enabled",
         "inactive.include_disabled",
         "inactive.disable_instead",
+        "grace.enabled",
+        "grace.traffic_limited",
         "chat_access.enabled",
         "invites.enabled",
         "plans.calendar_months",
@@ -247,3 +252,49 @@ class ToggleReceipts(Interactor[None, bool]):
 
         logger.info(f"{actor.log} Receipts {'on' if receipts.enabled else 'off'}")
         return receipts.enabled
+
+
+class ToggleGraceSquad(Interactor[UUID, list[UUID]]):
+    """Add an internal squad to the grace period, or take it away."""
+
+    required_permission = Permission.SETTINGS_EXTRA
+
+    def __init__(self, uow: UnitOfWork, settings_dao: SettingsDao) -> None:
+        self.uow = uow
+        self.settings_dao = settings_dao
+
+    async def _execute(self, actor: UserDto, squad: UUID) -> list[UUID]:
+        async with self.uow:
+            settings = await self.settings_dao.get()
+            grace = settings.extra.s.grace
+            squads = list(grace.internal_squads)
+            if squad in squads:
+                squads.remove(squad)
+            else:
+                squads.append(squad)
+            grace.internal_squads = squads
+            await self.settings_dao.update(settings)
+            await self.uow.commit()
+
+        logger.info(f"{actor.log} Grace internal squads: {len(squads)}")
+        return squads
+
+
+class SetGraceExternalSquad(Interactor[Optional[UUID], Optional[UUID]]):
+    """The external squad of the grace period; None keeps the subscription's."""
+
+    required_permission = Permission.SETTINGS_EXTRA
+
+    def __init__(self, uow: UnitOfWork, settings_dao: SettingsDao) -> None:
+        self.uow = uow
+        self.settings_dao = settings_dao
+
+    async def _execute(self, actor: UserDto, squad: Optional[UUID]) -> Optional[UUID]:
+        async with self.uow:
+            settings = await self.settings_dao.get()
+            settings.extra.s.grace.external_squad = squad
+            await self.settings_dao.update(settings)
+            await self.uow.commit()
+
+        logger.info(f"{actor.log} Grace external squad set to '{squad}'")
+        return squad

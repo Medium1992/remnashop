@@ -44,7 +44,7 @@ NUMERIC = """
     receipts_enabled logged_in lost proxy_set issued waiting unissued undelivered found
     s_receipts s_receipts_on paired lone_payments lone_incomes more from_card s_inviter
     how_ios how_android how_desktop how_any inactive_disable_instead
-    total hours
+    total hours grace_enabled grace_days grace_traffic_limited grace_traffic full keep
 """
 TEXTUAL = """
     title app installed latest url label apps devices content name kind field ch_title
@@ -54,6 +54,7 @@ TEXTUAL = """
     currency period s_currency s_keep_date_local s_today_period s_today_date_local s_plan
     lost_reason method inn unissued_amount undelivered_amount input buyer details lines
     paired_amount lone_payments_amount lone_incomes_amount who age when store elsewhere
+    grace_squads grace_external
 """
 ARGS: dict[str, Any] = {**dict.fromkeys(NUMERIC.split(), 1), **dict.fromkeys(TEXTUAL.split(), "x")}
 

@@ -13,6 +13,7 @@ from src.application.dto import SubscriptionDto
 from src.core.enums import SubscriptionStatus
 from src.core.utils.time import datetime_now
 from src.infrastructure.services.s.blocks import BlockService
+from src.infrastructure.services.s.grace import GracePeriod, local_moment
 from src.infrastructure.services.s.inactive import inactive_since, local_date
 
 from .devices import block_banner
@@ -29,6 +30,13 @@ async def subscription_extra(
     if block:
         i18n_block: TranslatorRunner = await container.get(TranslatorRunner)
         extra["s_inactive"] = block_banner(i18n_block, block)
+        return extra
+    grace = await (await container.get(GracePeriod)).current(subscription)
+    if grace is not None:
+        i18n_grace: TranslatorRunner = await container.get(TranslatorRunner)
+        extra["s_inactive"] = i18n_grace.get(
+            "msg-s-subscription.grace", date=local_moment(grace.until)
+        )
         return extra
     settings = (await (await container.get(SettingsDao)).get()).extra.s.inactive
     if not settings.enabled:

@@ -73,6 +73,7 @@ async def s_getter(
         "inactive_warn": s.inactive.warn_days,
         "inactive_include_disabled": int(s.inactive.include_disabled),
         "inactive_disable_instead": int(s.inactive.disable_instead),
+        "grace_enabled": int(s.grace.enabled),
         "routers": "\n".join(f"<code>{h}</code>" for h in s.router_hwids) or "—",
         "routers_count": len(s.router_hwids),
         "invites_enabled": int(s.invites.enabled),

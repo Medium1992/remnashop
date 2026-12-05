@@ -19,6 +19,7 @@ from src.application.dto import RemnaSubscriptionDto, SettingsDto
 from src.application.events.system import UserDeviceAddedEvent, UserDeviceDeletedEvent
 from src.application.use_cases.remnawave.commands.synchronization import SyncRemnaUser
 from src.infrastructure.database.dao.s_blocks import UserBlockDao
+from src.infrastructure.database.dao.s_grace import GraceDao
 from src.infrastructure.services.s.remnawave import SRemnawave
 from src.infrastructure.services.s.slot_grants import SlotGrant, physical_limit, shown_counters
 from src.infrastructure.services.s.slots import SlotOutcome, SlotService
@@ -80,7 +81,14 @@ class FakeRequestScope:
         return None
 
     async def get(self, kind: Any) -> Any:
+        if kind is GraceDao:
+            return NoGraces()
         return self.blocks if kind is UserBlockDao else self.dao
+
+
+class NoGraces:
+    async def find(self, uuid: Any) -> None:
+        return None
 
 
 class FakeContainer:

@@ -11,6 +11,7 @@ from src.application.dto import SettingsDto, UserDto
 from src.core.enums import SubscriptionStatus
 from src.core.utils.time import datetime_now
 from src.infrastructure.services.s.blocks import BlockService
+from src.infrastructure.services.s.grace import GracePeriod
 from src.infrastructure.services.s.inactive import Inactive, InactiveProfiles, inactive_since
 from src.telegram.routers.s.subscription import subscription_extra
 
@@ -48,9 +49,11 @@ class FakeSettingsDao:
 class RecordingNotifier:
     def __init__(self) -> None:
         self.keys: List[str] = []
+        self.dates: List[str] = []
 
     async def notify_user(self, user: Any, payload: Any = None, i18n_key: Any = None) -> None:
         self.keys.append(payload.i18n_key)
+        self.dates.append(str(payload.i18n_kwargs.get("date", "")))
 
 
 class FakeBlocks:
@@ -137,6 +140,19 @@ class Noted:
         self.rows.pop(uuid, None)
 
 
+class NoGrace:
+    """The grace-period table: nobody is in a grace unless a test says so."""
+
+    def __init__(self, graces: Optional[Dict[Any, Any]] = None) -> None:
+        self.graces = graces or {}
+
+    async def find(self, uuid: Any) -> Any:
+        return self.graces.get(uuid)
+
+    async def current(self, subscription: Any) -> Any:
+        return None
+
+
 class Users:
     async def get_by_id(self, user_id: int) -> Any:
         return UserDto(id=user_id, telegram_id=1000 + user_id, name="Test")
@@ -156,6 +172,7 @@ def build(items: List[Inactive], **settings: Any) -> tuple[InactiveProfiles, Any
         block_dao=FakeBlocks(),  # type: ignore[arg-type]
         uow=Uow(),  # type: ignore[arg-type]
         rule_disabled_dao=Noted(),  # type: ignore[arg-type]
+        grace_dao=NoGrace(),  # type: ignore[arg-type]
     )
 
     async def candidates(include_disabled: bool) -> List[Inactive]:
@@ -259,6 +276,8 @@ class FakeContainer:
     async def get(self, kind: Any) -> Any:
         if kind is BlockService:
             return FakeBlocks()
+        if kind is GracePeriod:
+            return NoGrace()
         return self.i18n if kind is TranslatorRunner else self.settings
 
 
@@ -293,6 +312,36 @@ class TestSubscriptionScreen:
     async def test_an_active_one_shows_nothing(self) -> None:
         sub = a_subscription(expire_at=datetime_now() + timedelta(days=5))
         assert (await self._extra(sub))["s_inactive"] == ""
+
+
+class TestGrace:
+    async def test_a_profile_in_its_grace_is_left_alone(self) -> None:
+        from src.infrastructure.database.dao.s_grace import Grace  # noqa: PLC0415
+
+        item = lapsed(400)
+        service, _, notifier, delete = build([item], warn_days=0)
+        sub = item.subscription
+        service.grace_dao = NoGrace(  # type: ignore[assignment]
+            {sub.user_remna_id: Grace(sub.user_remna_id, 7, sub.expire_at, datetime_now(), None)}
+        )
+        report = await service.run()
+        assert report.candidates == 0 and not delete.deleted and not notifier.keys
+
+    async def test_after_a_grace_the_date_told_leaves_time_for_the_warning(self) -> None:
+        from src.application.events.user import SubscriptionExpiredEvent  # noqa: PLC0415
+
+        item = lapsed(10)  # a 10-day grace ran out; the rule says 3 days
+        service, _, notifier, _ = build([item], warn_days=3, delete_after_days=3)
+        service.subscription_dao = Subscriptions(item.subscription)  # type: ignore[assignment]
+        await service.on_expired(SubscriptionExpiredEvent(user=item.user, is_trial=False))
+        unix = int(notifier_dates(notifier)[0])
+        assert unix >= int((datetime_now() + timedelta(days=3)).timestamp()) - 5
+
+
+def notifier_dates(notifier: Any) -> List[str]:
+    import re  # noqa: PLC0415
+
+    return re.findall(r'unix="(\d+)"', " ".join(notifier.dates))
 
 
 class TestSwitchingOff:

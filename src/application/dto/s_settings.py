@@ -8,6 +8,7 @@ existed loads with the defaults below. Every feature defaults to off, so an
 
 from dataclasses import dataclass, field
 from typing import Any, Optional
+from uuid import UUID
 
 from .base import TrackableMixin
 
@@ -52,6 +53,27 @@ class InactiveCleanupSettingsDto(TrackableMixin):
     # stays EXPIRED (the panel can still serve hosts meant for expired users),
     # and a renewal switches it back on.
     disable_instead: bool = False
+
+
+@dataclass(kw_only=True)
+class GracePeriodSettingsDto(TrackableMixin):
+    """A grace period after a paid subscription runs out (docs/s/README.md).
+
+    For ``days`` after the expiry the panel user is kept ACTIVE on the grace
+    squads -- empty ``internal_squads`` keeps the plan's, ``external_squad``
+    None keeps the subscription's. The bot's own record keeps the plan and
+    the real expiry: a renewal counts from it and brings the plan's squads
+    back. When the grace ends the plan's squads return and the profile is
+    EXPIRED. ``traffic_limited`` caps the grace at ``traffic_mb``, counted
+    from its start; off, the grace has no traffic limit.
+    """
+
+    enabled: bool = False
+    days: int = 3
+    internal_squads: list[UUID] = field(default_factory=list)
+    external_squad: Optional[UUID] = None
+    traffic_limited: bool = False
+    traffic_mb: int = 1024
 
 
 @dataclass(kw_only=True)
@@ -146,6 +168,7 @@ class SSettingsDto(TrackableMixin):
     versions: ClientVersionsSettingsDto = field(default_factory=ClientVersionsSettingsDto)
     stale: StaleSubscriptionSettingsDto = field(default_factory=StaleSubscriptionSettingsDto)
     inactive: InactiveCleanupSettingsDto = field(default_factory=InactiveCleanupSettingsDto)
+    grace: GracePeriodSettingsDto = field(default_factory=GracePeriodSettingsDto)
     chat_access: ChatAccessSettingsDto = field(default_factory=ChatAccessSettingsDto)
     invites: InviteLinksSettingsDto = field(default_factory=InviteLinksSettingsDto)
     plans: PlanTermsSettingsDto = field(default_factory=PlanTermsSettingsDto)

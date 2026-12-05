@@ -40,6 +40,7 @@ from src.core.enums import SubscriptionStatus
 from src.core.utils.s_time import DATE, tg_time
 from src.core.utils.time import datetime_now
 from src.infrastructure.database.dao.s_blocks import UserBlockDao
+from src.infrastructure.database.dao.s_grace import GraceDao
 from src.infrastructure.database.dao.s_rule_disabled import RuleDisabledDao
 from src.infrastructure.database.models import Subscription, User
 from src.infrastructure.redis.key_builder import serialize_storage_key
@@ -111,6 +112,7 @@ class InactiveProfiles:
         block_dao: UserBlockDao,
         uow: UnitOfWork,
         rule_disabled_dao: RuleDisabledDao,
+        grace_dao: GraceDao,
     ) -> None:
         self.session = session
         self.redis = redis
@@ -123,6 +125,7 @@ class InactiveProfiles:
         self.block_dao = block_dao
         self.uow = uow
         self.rule_disabled_dao = rule_disabled_dao
+        self.grace_dao = grace_dao
 
     async def candidates(self, include_disabled: bool) -> list[Inactive]:
         now = datetime_now()
@@ -190,6 +193,8 @@ class InactiveProfiles:
         # switched off already: nothing more to do to it in the "disable" mode
         include_disabled = settings.include_disabled and not settings.disable_instead
         items = [i for i in await self.candidates(include_disabled) if i.user.id not in excluded]
+        # a profile in its grace period is left alone until the grace ends
+        items = [i for i in items if not await self._in_grace(i.subscription)]
         report.candidates = len(items)
         warn_for = timedelta(days=settings.warn_days)
 
@@ -218,6 +223,10 @@ class InactiveProfiles:
 
         logger.info(f"Inactive profiles cleanup: {report}")
         return report
+
+    async def _in_grace(self, subscription: SubscriptionDto) -> bool:
+        grace = await self.grace_dao.find(subscription.user_remna_id)
+        return grace is not None and grace.active and grace.covers(subscription.expire_at)
 
     async def _warn(
         self, item: Inactive, delete_on: datetime, settings: InactiveCleanupSettingsDto
@@ -334,8 +343,14 @@ class InactiveProfiles:
         subscription = await self.subscription_dao.get_current(user.id)
         if not subscription:
             return
-        since = inactive_since(subscription, datetime_now()) or datetime_now()
-        delete_on = since + timedelta(days=settings.delete_after_days)
+        now = datetime_now()
+        since = inactive_since(subscription, now) or now
+        # after a grace period the date may have passed: the action then waits
+        # for the warning, as the daily run does
+        delete_on = max(
+            since + timedelta(days=settings.delete_after_days),
+            now + timedelta(days=settings.warn_days),
+        )
         await self._notify(
             user,
             MessagePayloadDto(

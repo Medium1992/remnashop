@@ -22,6 +22,7 @@ from src.telegram.window import Window
 
 from .bonus import bonus
 from .getters import blocked_getter, inactive_list_getter, s_getter
+from .grace import grace, grace_external, grace_squads
 from .handlers import (
     on_back_from_number,
     on_back_to_kind,
@@ -121,6 +122,13 @@ main = Window(
             I18nFormat("btn-s.inactive", enabled=F["inactive_enabled"]),
             id="inactive",
             state=SDashboard.INACTIVE,
+        )
+    ),
+    Row(
+        SwitchTo(
+            I18nFormat("btn-s.grace", enabled=F["grace_enabled"]),
+            id="grace",
+            state=SDashboard.GRACE,
         )
     ),
     Row(
@@ -468,6 +476,9 @@ router = Dialog(
     text_view,
     text_confirm,
     bonus,
+    grace,
+    grace_squads,
+    grace_external,
     receipts_main,
     receipts_input,
     receipts_list,
