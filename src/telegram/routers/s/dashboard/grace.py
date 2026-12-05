@@ -24,6 +24,7 @@ from src.telegram.window import Window
 from .handlers import on_number_request, on_toggle
 
 KEEP = "keep"  # the external squad item that keeps the subscription's own
+# Callback data holds 64 bytes: short widget ids, squad ids without dashes.
 
 
 async def _squads(remnawave: Remnawave) -> tuple[list[SquadInfoDto], list[SquadInfoDto]]:
@@ -59,7 +60,7 @@ async def grace_getter(
         ),
         "grace_internal_items": [
             {
-                "id": str(squad.uuid),
+                "id": squad.uuid.hex,
                 "name": squad.name,
                 "chosen": int(squad.uuid in grace.internal_squads),
             }
@@ -69,7 +70,7 @@ async def grace_getter(
             {"id": KEEP, "name": "", "keep": 1, "chosen": int(grace.external_squad is None)},
             *(
                 {
-                    "id": str(squad.uuid),
+                    "id": squad.uuid.hex,
                     "name": squad.name,
                     "keep": 0,
                     "chosen": int(squad.uuid == grace.external_squad),
@@ -152,12 +153,12 @@ grace_squads = Window(
     ScrollingGroup(
         Select(
             I18nFormat("btn-s.grace-squad", name=F["item"]["name"], chosen=F["item"]["chosen"]),
-            id="grace_internal",
+            id="gsi",
             item_id_getter=lambda item: item["id"],
             items="grace_internal_items",
             on_click=on_internal_squad,
         ),
-        id="grace_internal_scroll",
+        id="gsi_scroll",
         width=1,
         height=8,
         hide_on_single_page=True,
@@ -180,12 +181,12 @@ grace_external = Window(
                 keep=F["item"]["keep"],
                 chosen=F["item"]["chosen"],
             ),
-            id="grace_external_select",
+            id="gse",
             item_id_getter=lambda item: item["id"],
             items="grace_external_items",
             on_click=on_external_squad,
         ),
-        id="grace_external_scroll",
+        id="gse_scroll",
         width=1,
         height=8,
         hide_on_single_page=True,
