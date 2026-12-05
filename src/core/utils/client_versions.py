@@ -9,8 +9,10 @@ Facts this encodes (verified against live data by the access bot it came from):
 * Happ ships two parallel iOS lineages -- 5.x in the global App Store and 4.x in
   the Russian one -- so a channel can be pinned to a major version.
 * macOS Happ is the Catalyst build of the iOS app, so it follows iOS channels.
-* INCY's Android version is NOT the release tag (tag ``desktop-v3.7.0`` carries
-  an APK whose versionName is 3.5.7), so it is read from the APK manifest.
+* INCY's Android version is read from the APK manifest (the rolling release
+  ``latest`` carries the current APK). The repo tags desktop builds
+  ``desktop-v*`` and Android ones ``android-v*``, and GitHub's "latest" is the
+  rolling release, so a version is the highest tag with the channel's prefix.
 * The Google Play listing shows the last fully rolled-out release, which lags a
   staged rollout; such a channel is informational and never the comparison.
 """
@@ -96,6 +98,9 @@ DEFAULT_SOURCES: Sources = {
                 "type": "github_apk",
                 "repo": "INCY-DEV/incy-platforms",
                 "asset": "Incy.apk",
+                # the release date: the repo also ships desktop builds and a
+                # rolling "latest" release, each under its own tag
+                "strip_prefix": "android-v",
                 "url": "https://github.com/INCY-DEV/incy-platforms/releases/latest/download/Incy.apk",
                 "user_hint": "sideload",
                 "priority": 1,

@@ -10,6 +10,7 @@ import re
 import struct
 import zlib
 from typing import Any, Optional
+from urllib.parse import unquote
 
 import httpx
 from loguru import logger
@@ -34,13 +35,58 @@ def _clean_tag(tag: Optional[str], strip_prefix: str = "") -> Optional[str]:
     return tag if re.match(r"^\d", tag) else None
 
 
+def _newest(
+    releases: list[tuple[str, str]], strip_prefix: str, source: str
+) -> Optional[ChannelState]:
+    """The highest version among (tag, published) pairs carrying the prefix.
+
+    The highest, not the newest by date and not what GitHub marks "latest":
+    a repo may keep a rolling release (INCY's tag ``latest``) and ship several
+    apps from one repo under their own tag prefixes.
+    """
+    best: Optional[tuple[str, str]] = None
+    for tag, published in releases:
+        if strip_prefix and not tag.startswith(strip_prefix):
+            continue
+        version = _clean_tag(tag, strip_prefix)
+        if version and (best is None or version_tuple(version) > version_tuple(best[0])):
+            best = (version, published)
+    if best is None:
+        return None
+    return ChannelState(version=best[0], published=best[1][:10], source=source)
+
+
+_ATOM_ENTRY_RE = re.compile(r"<entry>(.*?)</entry>", re.S)
+_ATOM_TAG_RE = re.compile(r"/releases/tag/([^\"<?#]+)")
+_ATOM_UPDATED_RE = re.compile(r"<updated>([^<]+)</updated>")
+
+
+async def _github_via_atom(
+    client: httpx.AsyncClient, repo: str, strip_prefix: str
+) -> Optional[ChannelState]:
+    """The releases feed: no API, no rate limit, and every recent tag in it."""
+    try:
+        response = await client.get(f"https://github.com/{repo}/releases.atom")
+    except httpx.HTTPError as e:
+        logger.warning(f"GitHub feed for '{repo}' failed: {e}")
+        return None
+    if response.status_code != 200:
+        return None
+    releases = []
+    for entry in _ATOM_ENTRY_RE.findall(response.text):
+        tag = _ATOM_TAG_RE.search(entry)
+        updated = _ATOM_UPDATED_RE.search(entry)
+        if tag:
+            releases.append((unquote(tag.group(1)), updated.group(1) if updated else ""))
+    return _newest(releases, strip_prefix, f"github-feed:{repo}")
+
+
 async def _github_tag_via_redirect(
     client: httpx.AsyncClient, repo: str, strip_prefix: str
 ) -> Optional[ChannelState]:
     """/releases/latest redirects to /releases/tag/<tag> -- no API, no rate limit.
 
-    The API is the better source (it also carries the date), but it answers 403
-    for unauthenticated callers from some networks, and this endpoint does not.
+    The last resort: what GitHub marks "latest" may be a rolling release.
     """
     try:
         response = await client.get(
@@ -59,29 +105,34 @@ async def _github_tag_via_redirect(
 async def fetch_github_release(
     client: httpx.AsyncClient, repo: str, strip_prefix: str = "", token: str = ""
 ) -> Optional[ChannelState]:
-    """The latest non-prerelease tag as the version."""
+    """The highest released version among the repo's recent releases."""
     if not repo:
         return None
     headers = {"Accept": "application/vnd.github+json"}
     if token:
         headers["Authorization"] = f"Bearer {token}"
     try:
-        response = await client.get(f"{GITHUB_API}/repos/{repo}/releases/latest", headers=headers)
+        response = await client.get(
+            f"{GITHUB_API}/repos/{repo}/releases", params={"per_page": 50}, headers=headers
+        )
         if response.status_code == 200:
-            body = response.json()
-            tag = _clean_tag(body.get("tag_name"), strip_prefix)
-            if tag:
-                return ChannelState(
-                    version=tag,
-                    published=str(body.get("published_at") or "")[:10],
-                    source=f"github:{repo}",
-                )
+            releases = [
+                (str(item.get("tag_name") or ""), str(item.get("published_at") or ""))
+                for item in response.json() or []
+                if isinstance(item, dict) and not item.get("draft") and not item.get("prerelease")
+            ]
+            state = _newest(releases, strip_prefix, f"github:{repo}")
+            if state:
+                return state
+            logger.info(f"GitHub API for '{repo}' has no '{strip_prefix}' release, trying feed")
         else:
-            logger.info(f"GitHub API for '{repo}' answered {response.status_code}, trying redirect")
+            logger.info(f"GitHub API for '{repo}' answered {response.status_code}, trying feed")
     except (httpx.HTTPError, ValueError) as e:
-        logger.info(f"GitHub API for '{repo}' failed ({e}), trying redirect")
+        logger.info(f"GitHub API for '{repo}' failed ({e}), trying feed")
 
-    return await _github_tag_via_redirect(client, repo, strip_prefix)
+    return await _github_via_atom(client, repo, strip_prefix) or await _github_tag_via_redirect(
+        client, repo, strip_prefix
+    )
 
 
 def _manifest_version(manifest: bytes) -> Optional[str]:
@@ -161,12 +212,12 @@ async def read_apk_version(client: httpx.AsyncClient, url: str) -> Optional[str]
 
 
 async def fetch_github_apk(
-    client: httpx.AsyncClient, repo: str, url: str, token: str = ""
+    client: httpx.AsyncClient, repo: str, url: str, token: str = "", strip_prefix: str = ""
 ) -> Optional[ChannelState]:
     version = await read_apk_version(client, url)
     if not version:
         return None
-    release = await fetch_github_release(client, repo, token=token)
+    release = await fetch_github_release(client, repo, strip_prefix, token=token)
     return ChannelState(
         version=version,
         published=release.published if release else "",
@@ -286,7 +337,11 @@ async def fetch_channel(
         )
     if kind == "github_apk":
         return await fetch_github_apk(
-            client, str(channel.get("repo", "")), str(channel.get("url", "")), github_token
+            client,
+            str(channel.get("repo", "")),
+            str(channel.get("url", "")),
+            github_token,
+            str(channel.get("strip_prefix", "")),
         )
     if kind == "appstore":
         return await fetch_appstore(client, channel.get("app_id"), channel.get("countries"))

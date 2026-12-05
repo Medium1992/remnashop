@@ -78,23 +78,95 @@ class TestApk:
             assert await read_apk_version(c, "https://x/Incy.apk") is None
 
 
+def releases(*tags: str, **extra: dict) -> list[dict]:
+    return [
+        {"tag_name": tag, "published_at": f"2026-12-0{i + 1}T10:00:00Z", **extra.get(tag, {})}
+        for i, tag in enumerate(tags)
+    ]
+
+
+ATOM = """<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <entry>
+    <updated>2026-12-03T14:49:54Z</updated>
+    <link rel="alternate" type="text/html" href="https://github.com/INCY-DEV/incy-platforms/releases/tag/latest"/>
+  </entry>
+  <entry>
+    <updated>2026-12-01T23:33:28Z</updated>
+    <link rel="alternate" type="text/html" href="https://github.com/INCY-DEV/incy-platforms/releases/tag/desktop-v3.9.5"/>
+  </entry>
+  <entry>
+    <updated>2026-12-01T05:49:26Z</updated>
+    <link rel="alternate" type="text/html" href="https://github.com/INCY-DEV/incy-platforms/releases/tag/android-v4.0.4"/>
+  </entry>
+</feed>
+"""
+
+
 class TestGithub:
     async def test_the_release_tag_is_the_version(self) -> None:
         def handler(request: httpx.Request) -> httpx.Response:
-            return httpx.Response(
-                200, json={"tag_name": "desktop-v3.7.0", "published_at": "2026-10-01T10:00:00Z"}
-            )
+            return httpx.Response(200, json=releases("desktop-v3.7.0"))
 
         async with client(handler) as c:
             state = await fetch_github_release(c, "INCY-DEV/incy-platforms", "desktop-v")
 
         assert state is not None
-        assert (state.version, state.published) == ("3.7.0", "2026-10-01")
+        assert (state.version, state.published) == ("3.7.0", "2026-12-01")
 
-    async def test_a_403_from_the_api_falls_back_to_the_redirect(self) -> None:
+    async def test_a_rolling_latest_and_other_apps_tags_are_passed_over(self) -> None:
+        # INCY keeps a rolling release tagged "latest" (GitHub's "latest" too)
+        # and tags Android builds android-v*, desktop ones desktop-v*
+        def handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(
+                200,
+                json=releases(
+                    "latest",
+                    "desktop-v3.9.5",
+                    "android-v4.0.4",
+                    "desktop-v3.9.4",
+                    "desktop-v3.10.0",
+                    **{"desktop-v3.10.0": {"prerelease": True}},
+                ),
+            )
+
+        async with client(handler) as c:
+            desktop = await fetch_github_release(c, "INCY-DEV/incy-platforms", "desktop-v")
+            android = await fetch_github_release(c, "INCY-DEV/incy-platforms", "android-v")
+
+        assert desktop is not None and desktop.version == "3.9.5"
+        assert android is not None and android.version == "4.0.4"
+
+    async def test_the_highest_version_not_the_newest_date(self) -> None:
+        def handler(request: httpx.Request) -> httpx.Response:
+            # a fix to an older line published after the newest one
+            return httpx.Response(200, json=releases("v4.3.0", "v4.2.9"))
+
+        async with client(handler) as c:
+            state = await fetch_github_release(c, "Happ-proxy/happ-android")
+
+        assert state is not None and state.version == "4.3.0"
+
+    async def test_a_403_from_the_api_falls_back_to_the_feed(self) -> None:
         def handler(request: httpx.Request) -> httpx.Response:
             if request.url.host == "api.github.com":
                 return httpx.Response(403, json={"message": "rate limited"})
+            if request.url.path.endswith("/releases.atom"):
+                return httpx.Response(200, text=ATOM)
+            return httpx.Response(404)
+
+        async with client(handler) as c:
+            state = await fetch_github_release(c, "INCY-DEV/incy-platforms", "desktop-v")
+
+        assert state is not None
+        assert (state.version, state.published) == ("3.9.5", "2026-12-01")
+
+    async def test_without_api_and_feed_the_redirect_is_the_last_resort(self) -> None:
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.url.host == "api.github.com":
+                return httpx.Response(403, json={"message": "rate limited"})
+            if request.url.path.endswith("/releases.atom"):
+                return httpx.Response(404)
             return httpx.Response(
                 302,
                 headers={
@@ -110,7 +182,7 @@ class TestGithub:
     async def test_a_tag_that_is_not_a_version_is_unknown(self) -> None:
         def handler(request: httpx.Request) -> httpx.Response:
             if request.url.host == "api.github.com":
-                return httpx.Response(200, json={"tag_name": "nightly"})
+                return httpx.Response(200, json=releases("nightly"))
             return httpx.Response(404)
 
         async with client(handler) as c:

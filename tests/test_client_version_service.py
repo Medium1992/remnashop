@@ -84,7 +84,7 @@ class TestRefresh:
 
         def handler(request: httpx.Request) -> httpx.Response:
             calls.append(str(request.url))
-            return httpx.Response(200, json={"tag_name": "v4.3.0"})
+            return httpx.Response(200, json=[{"tag_name": "v4.3.0"}])
 
         service = ClientVersionsService(FakeRedis())  # type: ignore[arg-type]
         settings = only_manual(happ__android={"enabled": True})
